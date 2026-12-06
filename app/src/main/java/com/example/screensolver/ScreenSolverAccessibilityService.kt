@@ -251,7 +251,7 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
             val scroll = ScrollView(this).apply { addView(answerTv) }
 
             val copyBtn = Button(this).apply {
-                text = "Copy"
+                this.text = "Copy"
                 setOnClickListener {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Answer", answerTv.text))
@@ -260,7 +260,7 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
             }
 
             val closeBtn = Button(this).apply {
-                text = "Close"
+                this.text = "Close"
                 setOnClickListener { cardView?.visibility = View.GONE }
             }
 
