@@ -16,17 +16,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 80, 48, 48)
         }
         val title = TextView(this).apply {
-            text = "Android Screen Solver (No Screenshots)"
+            text = "Android Screen Solver"
             textSize = 20f
         }
         val keyInput = EditText(this).apply {
             hint = "Paste Gemini API Key (aistudio.google.com)"
             setText(prefs.getString("api_key", ""))
         }
-        val modes = arrayOf("Step-by-Step", "Quick Answer", "Code / Debug")
+        val modes = arrayOf("Auto (MCQ + Code)", "Multiple Choice", "Write Code", "Step-by-Step", "Quick Answer")
         val modeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modes)
-            setSelection(modes.indexOf(prefs.getString("mode", "Step-by-Step")).coerceAtLeast(0))
+            setSelection(modes.indexOf(prefs.getString("mode", "Auto (MCQ + Code)")).coerceAtLeast(0))
         }
         val saveBtn = Button(this).apply {
             text = "Save Settings"
@@ -43,7 +43,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val note = TextView(this).apply {
-            text = "\n1. Paste your free Gemini API key and tap Save.\n2. Open Accessibility Settings -> Screen Question Solver -> ON.\n3. Tap the floating Solve button over any app!"
+            text = "\n1. Paste your Gemini API key and tap Save.\n2. Open Accessibility Settings -> Screen Question Solver -> ON.\n3. Tap the floating Solve bubble over any quiz, question, or coding prompt!"
             textSize = 14f
         }
         root.addView(title); root.addView(keyInput); root.addView(modeSpinner)

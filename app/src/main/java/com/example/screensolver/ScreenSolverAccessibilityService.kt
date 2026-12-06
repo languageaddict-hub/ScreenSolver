@@ -16,7 +16,6 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -60,14 +59,15 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
         val bubble = TextView(this).apply {
             text = "Solve"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 11.5f
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            alpha = 0.88f
+            setPadding(dp(11), dp(6), dp(11), dp(6))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#3B82F6"))
-                cornerRadius = dp(24).toFloat()
+                setColor(Color.parseColor("#2563EB"))
+                cornerRadius = dp(18).toFloat()
             }
-            elevation = dp(6).toFloat()
+            elevation = dp(4).toFloat()
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -77,8 +77,8 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(20)
-            y = dp(200)
+            x = dp(14)
+            y = dp(180)
         }
 
         bubble.setOnTouchListener(object : View.OnTouchListener {
@@ -108,7 +108,7 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (!moved && !isBusy) solveCurrentScreen()
+                        if (!moved && !isBusy) solveCurrentScreen(forceCode = false)
                         return true
                     }
                 }
@@ -120,24 +120,25 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
         windowManager.addView(bubble, params)
     }
 
-    private fun solveCurrentScreen() {
+    private fun solveCurrentScreen(forceCode: Boolean) {
         val prefs = getSharedPreferences("solver_prefs", Context.MODE_PRIVATE)
         val apiKey = prefs.getString("api_key", "")?.trim().orEmpty()
-        val mode = prefs.getString("mode", "Step-by-Step") ?: "Step-by-Step"
+        val savedMode = prefs.getString("mode", "Auto (MCQ + Code)") ?: "Auto (MCQ + Code)"
+        val mode = if (forceCode) "Write Code" else savedMode
 
         if (apiKey.isEmpty()) {
-            showAnswerCard("No API Key found.\nOpen Screen Solver and paste your Gemini API key first.")
+            showAnswerCard("No API Key found.\nOpen Screen Solver and save your Gemini API key first.")
             return
         }
 
         val screenText = collectAllScreenText()
         if (screenText.isBlank()) {
-            showAnswerCard("Could not read any text on this screen.\n(Some games, images, or protected apps don't expose text to Accessibility.)")
+            showAnswerCard("No readable text found on this screen.")
             return
         }
 
         isBusy = true
-        showAnswerCard("Reading screen text and solving ($mode)...")
+        showAnswerCard(if (forceCode) "Writing code..." else "Solving ($mode)...")
 
         executor.execute {
             val result = try {
@@ -176,13 +177,17 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
     private fun extractNodeText(node: AccessibilityNodeInfo, sb: StringBuilder) {
         if (sb.length >= 12000) return
 
-        val text = node.text?.toString()?.trim()
+        val rawText = node.text?.toString()?.trim()
         val desc = node.contentDescription?.toString()?.trim()
+        val label = if (!rawText.isNullOrEmpty()) rawText else desc
 
-        if (!text.isNullOrEmpty()) {
-            sb.appendLine(text)
-        } else if (!desc.isNullOrEmpty()) {
-            sb.appendLine(desc)
+        if (!label.isNullOrEmpty()) {
+            if (node.isCheckable) {
+                val mark = if (node.isChecked) "[x]" else "[ ]"
+                sb.appendLine("$mark $label")
+            } else {
+                sb.appendLine(label)
+            }
         }
 
         for (i in 0 until node.childCount) {
@@ -193,15 +198,27 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
 
     private fun callGemini(apiKey: String, mode: String, screenText: String): String {
         val styleInstruction = when (mode) {
-            "Quick Answer" -> "Give only the shortest, most direct answer for each question."
-            "Code / Debug" -> "Focus on code bugs, syntax fixes, and clean corrected snippets."
-            else -> "Give the direct answer followed by clear step-by-step reasoning."
+            "Multiple Choice" ->
+                "Identify every multiple-choice question. For each, give ONLY the exact choice letter/number + full option text (list all if multi-select), plus a 1-sentence reason."
+            "Write Code" ->
+                "The user requested code. Write clean, complete, runnable code that solves the problem or request on screen. Do not use placeholders. Keep explanations to 1-2 lines."
+            "Quick Answer" ->
+                "Give only the shortest, direct answer for each question (or exact option for multiple choice)."
+            "Step-by-Step" ->
+                "Answer every question clearly with brief step-by-step reasoning. For multiple choice, clearly state the exact option."
+            else ->
+                """
+                Handle everything on screen concisely:
+                - If there are multiple-choice questions (including [ ] options), state the exact correct option letter/text (or all correct options if multi-select) + a 1-line reason.
+                - If the screen asks to write, complete, or fix code, write clean, complete, runnable code in the requested language.
+                - Keep answers compact and easy to read on a small popup.
+                """.trimIndent()
         }
 
         val prompt = """
-            Below is all text captured from an Android phone screen.
-            Find EVERY question, quiz item, math problem, or error message in this text and answer each one.
-            Mode: $styleInstruction
+            Below is text captured from an Android screen. Find every question, multiple-choice prompt, or coding request and solve it.
+            Instructions:
+            $styleInstruction
 
             --- SCREEN TEXT ---
             $screenText
@@ -239,66 +256,87 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
         return parts.getJSONObject(0).optString("text", "Empty response.").trim()
     }
 
-    private fun showAnswerCard(text: String) {
+    private fun makeSmallBtn(label: String, bgHex: String, textHex: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(textHex))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(bgHex))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun showAnswerCard(message: String) {
         if (cardView == null) {
             val answerTv = TextView(this).apply {
                 setTextColor(Color.parseColor("#111827"))
-                textSize = 14f
+                textSize = 12.5f
                 setTextIsSelectable(true)
             }
             answerTextView = answerTv
 
             val scroll = ScrollView(this).apply { addView(answerTv) }
 
-            val copyBtn = Button(this).apply {
-                this.text = "Copy"
-                setOnClickListener {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Answer", answerTv.text))
-                    Toast.makeText(this@ScreenSolverAccessibilityService, "Copied!", Toast.LENGTH_SHORT).show()
-                }
+            val copyBtn = makeSmallBtn("Copy", "#E5E7EB", "#111827") {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Answer", answerTv.text))
+                Toast.makeText(this, "Copied!", Toast.LENGTH_SHORT).show()
             }
 
-            val closeBtn = Button(this).apply {
-                this.text = "Close"
-                setOnClickListener { cardView?.visibility = View.GONE }
+            val codeBtn = makeSmallBtn("Write Code", "#DBEAFE", "#1D4ED8") {
+                if (!isBusy) solveCurrentScreen(forceCode = true)
+            }
+
+            val closeBtn = makeSmallBtn("Close", "#FEE2E2", "#B91C1C") {
+                cardView?.visibility = View.GONE
             }
 
             val btnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(copyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(closeBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                setPadding(0, dp(6), 0, 0)
+                val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+                val lpLast = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                addView(copyBtn, lp)
+                addView(codeBtn, lp)
+                addView(closeBtn, lpLast)
             }
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(16), dp(16), dp(12))
+                setPadding(dp(10), dp(10), dp(10), dp(8))
                 background = GradientDrawable().apply {
                     setColor(Color.WHITE)
-                    cornerRadius = dp(18).toFloat()
+                    cornerRadius = dp(14).toFloat()
                     setStroke(dp(1), Color.parseColor("#D1D5DB"))
                 }
-                elevation = dp(10).toFloat()
+                elevation = dp(8).toFloat()
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                 addView(btnRow)
             }
 
             val params = WindowManager.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.92f).toInt(),
-                (resources.displayMetrics.heightPixels * 0.45f).toInt(),
+                (resources.displayMetrics.widthPixels * 0.80f).toInt(),
+                (resources.displayMetrics.heightPixels * 0.25f).toInt(),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                y = dp(32)
+                y = dp(16)
             }
 
             cardView = card
             windowManager.addView(card, params)
         }
 
-        answerTextView?.text = text
+        answerTextView?.text = message
         cardView?.visibility = View.VISIBLE
     }
 
