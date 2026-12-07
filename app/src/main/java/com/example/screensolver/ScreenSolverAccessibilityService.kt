@@ -228,32 +228,42 @@ class ScreenSolverAccessibilityService : AccessibilityService() {
             put("contents", JSONArray().put(JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", prompt)))
             }))
+        }.toString()
+
+        val models = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
+        var lastError = "Unknown error"
+
+        for (model in models) {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 45000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
+            }
+
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+
+            if (code in 200..299) {
+                val candidates = JSONObject(body).optJSONArray("candidates") ?: return "No answer returned."
+                val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                return parts.getJSONObject(0).optString("text", "Empty response.").trim()
+            }
+
+            lastError = "API Error ($code on $model):\n$body"
+            if (code != 503 && code != 429 && code != 500) {
+                return lastError
+            }
         }
 
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 45000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", apiKey)
-        }
-
-        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        conn.disconnect()
-
-        if (code !in 200..299) {
-            return "API Error ($code):\n$body"
-        }
-
-        val candidates = JSONObject(body).optJSONArray("candidates") ?: return "No answer returned."
-        val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-        return parts.getJSONObject(0).optString("text", "Empty response.").trim()
+        return lastError
     }
 
     private fun makeSmallBtn(label: String, bgHex: String, textHex: String, onClick: () -> Unit): TextView {
